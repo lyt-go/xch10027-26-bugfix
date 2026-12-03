@@ -12,7 +12,10 @@ from app.seed import SEED_ROWS
 
 class Store:
     def __init__(self):
-        self.path = Path(os.environ.get("WORKBENCH_DB", "runtime/workbench.sqlite3"))
+        # 默认库固定在 backend/runtime 下（app/ 的上一级），避免从其他工作目录
+        # 启动 uvicorn 时在别处创建空库、看不到已办理的联动数据。
+        default_db = Path(__file__).resolve().parent.parent / "runtime" / "workbench.sqlite3"
+        self.path = Path(os.environ.get("WORKBENCH_DB", str(default_db)))
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.active = ContextVar("workbench_transaction", default=None)
         with closing(self.connect()) as db, db:
@@ -39,8 +42,9 @@ class Store:
             try:
                 yield
                 db.execute(
-                    "UPDATE modules SET records=? WHERE name=?",
-                    (json.dumps(records, ensure_ascii=False), module),
+                    "INSERT INTO modules (name, records) VALUES (?,?) "
+                    "ON CONFLICT(name) DO UPDATE SET records=excluded.records",
+                    (module, json.dumps(records, ensure_ascii=False)),
                 )
             finally:
                 self.active.reset(token)
@@ -62,6 +66,31 @@ class Store:
             return records if module == current else self.read(db, module)
         with closing(self.connect()) as db:
             return self.read(db, module)
+
+    def mutate_rows(self, module: str, mutator) -> None:
+        """跨模块联动写回：与当前写事务共用同一连接，保证联动结果落库。
+
+        设备动作的联动回调若直接 ``rows(其他模块)`` 再修改，拿到的是新连接
+        反序列化出的副本，修改不会写回（表现为工作台动作已办、校准列表仍待校准）。
+        这里在存在活动事务时于同一事务内读取/修改/UPDATE 目标模块；
+        无活动事务时自建 ``edit`` 事务。
+        """
+        active = self.active.get()
+        if active is None:
+            with self.edit(module):
+                mutator(self.rows(module))
+            return
+        db, current, records = active
+        if module == current:
+            mutator(records)
+            return
+        rows = self.read(db, module)
+        mutator(rows)
+        db.execute(
+            "INSERT INTO modules (name, records) VALUES (?,?) "
+            "ON CONFLICT(name) DO UPDATE SET records=excluded.records",
+            (module, json.dumps(rows, ensure_ascii=False)),
+        )
 
     def find(self, module, entry_id):
         return next((row for row in self.rows(module) if row["id"] == entry_id), None)

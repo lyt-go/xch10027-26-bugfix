@@ -64,7 +64,12 @@ class BaseModuleService:
         rows.append(entry)
         return entry, []
 
-    def run_action(self, entry_id: int, action: str) -> tuple[dict[str, Any] | None, str]:
+    def run_action(
+        self,
+        entry_id: int,
+        action: str,
+        payload: Any | None = None,
+    ) -> tuple[dict[str, Any] | None, str]:
         with store.edit(self.MODULE):
             return self._run_action(entry_id, action)
 

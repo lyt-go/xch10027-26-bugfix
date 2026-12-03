@@ -72,6 +72,12 @@
         </article>
       </div>
     </div>
+    <!-- 设备部署 / 数据校准：投用联动与采样资格面板 -->
+    <LinkagePanel
+      v-if="meta.key === 'equipment_deploy' || meta.key === 'data_calibration'"
+      :mode="meta.key === 'data_calibration' ? 'calibration' : 'equipment'"
+      @changed="reload"
+    />
     <div class="stat-row">
       <article v-for="item in stats" :key="item.label" class="stat-card">
         <span class="stat-label">{{ item.label }}</span>
@@ -105,6 +111,14 @@
           <td>{{ row.status }}</td>
           <td class="cross-links-cell"><span class="cross-link-tag" v-for="(link, lk) in extractCrossLinks(row)" :key="String(lk)">{{ link }}</span></td>
           <td class="row-actions">
+            <button
+              class="link detail-link"
+              type="button"
+              :data-testid="`detail-${row.id}`"
+              @click="openDetail(row)"
+            >
+              详情
+            </button>
             <button
               v-for="action in meta.actions"
               :key="action"
@@ -140,6 +154,33 @@
       </form>
     </div>
 
+    <!-- 记录详情：设备详情页口径，含联动资格投影与完整来源 -->
+    <div v-if="detailRow" class="modal-backdrop" data-testid="detail-modal" @click.self="closeDetail">
+      <div class="modal detail-modal" role="dialog" aria-label="记录详情">
+        <h3>
+          {{ meta.entity }}详情
+          <span class="detail-id">#{{ detailRow.id }}</span>
+          <span class="detail-status" :data-status="String(detailRow.status)">{{ detailRow.status }}</span>
+        </h3>
+        <p v-if="detailLoading" class="muted-text">正在读取详情…</p>
+        <template v-else>
+          <dl class="detail-grid">
+            <template v-for="entry in detailScalarEntries" :key="entry.key">
+              <dt>{{ entry.key }}</dt>
+              <dd>{{ entry.value }}</dd>
+            </template>
+          </dl>
+          <div v-for="(block, key) in detailComplexEntries" :key="String(key)" class="detail-block">
+            <h4>{{ key }}</h4>
+            <pre class="detail-json">{{ formatJson(block) }}</pre>
+          </div>
+        </template>
+        <div class="page-actions">
+          <button class="btn primary" type="button" data-testid="close-detail" @click="closeDetail">关闭</button>
+        </div>
+      </div>
+    </div>
+
     <footer class="page-foot">
       <span>共 {{ total }} 条{{ meta.name }}记录</span>
       <span v-if="errorMessage" class="error-text">{{ errorMessage }}</span>
@@ -148,7 +189,12 @@
 </template>
 
 <script setup lang="ts">
+import { computed, ref } from 'vue'
+
 import { useWorkbench } from '@/composables/useWorkbench'
+import { fetchJson } from '@/api/client'
+import LinkagePanel from '@/components/LinkagePanel.vue'
+import type { EntryRow } from '@/data/types'
 
 const props = defineProps<{ moduleKey: string }>()
 
@@ -174,7 +220,57 @@ const {
   openCreate,
   submitCreate,
   runAction,
+  reload,
 } = useWorkbench(props.moduleKey)
+
+// 记录详情弹窗：先展示列表行，再拉取 GET /api/{module}/{id} 的完整投影
+const detailRow = ref<EntryRow | null>(null)
+const detailLoading = ref(false)
+
+const detailScalarEntries = computed<{ key: string; value: string }[]>(() => {
+  if (!detailRow.value) return []
+  return Object.entries(detailRow.value)
+    .filter(([, value]) => value === null || ['string', 'number', 'boolean'].includes(typeof value))
+    .map(([key, value]) => ({
+      key,
+      value: value === null || value === '' ? '—' : String(value),
+    }))
+})
+
+const detailComplexEntries = computed<Record<string, unknown>>(() => {
+  const result: Record<string, unknown> = {}
+  if (!detailRow.value) return result
+  for (const [key, value] of Object.entries(detailRow.value)) {
+    if (value !== null && typeof value === 'object') result[key] = value
+  }
+  return result
+})
+
+function formatJson(value: unknown): string {
+  try {
+    return JSON.stringify(value, null, 2)
+  } catch {
+    return String(value)
+  }
+}
+
+async function openDetail(row: EntryRow) {
+  detailRow.value = row
+  detailLoading.value = true
+  try {
+    detailRow.value = await fetchJson<EntryRow>(`/api/${props.moduleKey}/${row.id}`)
+  } catch (error) {
+    // 列表行已包含主要字段与联动投影，详情接口失败时保留列表行
+    console.error('详情读取失败', error)
+  } finally {
+    detailLoading.value = false
+  }
+}
+
+function closeDetail() {
+  detailRow.value = null
+  detailLoading.value = false
+}
 </script>
 
 <style scoped>
@@ -315,5 +411,80 @@ const {
 .cross-links-cell .cross-link-tag {
   display: block;
   margin: 1px 0;
+}
+.detail-link {
+  font-weight: 600;
+  margin-right: 4px;
+}
+.detail-modal {
+  width: min(760px, 100%);
+}
+.detail-modal h3 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 12px;
+}
+.detail-id {
+  font-size: 12px;
+  color: #888;
+  font-weight: 400;
+}
+.detail-status {
+  margin-left: auto;
+  font-size: 12px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: #e8f4fd;
+  color: #1a5276;
+}
+.detail-status[data-status='不合格'] {
+  background: #fde8e8;
+  color: #c0392b;
+}
+.detail-status[data-status='运行中'] {
+  background: #e8f8f0;
+  color: #27ae60;
+}
+.muted-text {
+  color: #888;
+  font-size: 13px;
+}
+.detail-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 6px 16px;
+  margin: 0 0 12px;
+}
+.detail-grid dt {
+  font-size: 11px;
+  color: #888;
+  margin-top: 6px;
+}
+.detail-grid dd {
+  margin: 2px 0 0;
+  font-size: 13px;
+  word-break: break-all;
+}
+.detail-block {
+  margin-top: 10px;
+}
+.detail-block h4 {
+  margin: 0 0 4px;
+  font-size: 13px;
+  color: #1a5276;
+}
+.detail-json {
+  background: #1e293b;
+  color: #dbeafe;
+  border-radius: 6px;
+  padding: 10px 12px;
+  font-size: 11px;
+  line-height: 1.5;
+  max-height: 240px;
+  overflow: auto;
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-all;
 }
 </style>

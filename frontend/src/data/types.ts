@@ -1,4 +1,45 @@
 /** 海洋监测数据看板、赤潮预警、站点地图等前端组件的类型定义 */
+
+/** 通用工作台记录行：字段由各模块 LIST_FIELDS 决定，附带后端投影字段。 */
+export type EntryRow = Record<string, any> & {
+  id: number
+  status?: string
+  pending?: boolean
+  abnormal?: boolean
+}
+
+export type PageResult<T = EntryRow> = {
+  items: T[]
+  total: number
+  page?: number
+  size?: number
+}
+
+export type ActionResult = {
+  ok: boolean
+  message: string
+  entry?: EntryRow | null
+}
+
+export type OverviewResult = {
+  cards: { label: string; value: number }[]
+  modules: { name: string; created: number; pending: number; abnormal: number }[]
+}
+
+/** 工作台模块配置（与 src/data/modules.ts 的 MODULES 对应）。 */
+export type ModuleMeta = {
+  key: string
+  name: string
+  entity: string
+  desc: string
+  fields: string[]
+  statuses: string[]
+  actions: string[]
+  hold: unknown
+  actionTargets: Record<string, string>
+  metrics: string[]
+}
+
 export type DashboardData = {
   system: string
   version: string

@@ -1,4 +1,4 @@
-import { request } from './client'
+import { request, fetchJson } from './client'
 import { moduleMeta } from '@/data/modules'
 import type { ActionResult, EntryRow, OverviewResult, PageResult } from '@/data/types'
 
@@ -38,10 +38,12 @@ export async function runAction(
   key: string,
   id: number,
   action: string,
+  values: Record<string, string> = {},
+  operator?: string,
 ): Promise<ActionResult> {
   const response = await request(`/api/${key}/${id}/actions`, {
     method: 'POST',
-    body: JSON.stringify({ action }),
+    body: JSON.stringify({ action, values, operator: operator ?? null }),
   })
   return await response.json()
 }
@@ -102,6 +104,23 @@ export async function loadEquipmentStatus(): Promise<any> {
   const response = await request('/api/analysis/equipment-status')
   if (!response.ok) throw new Error('设备状态读取失败')
   return await response.json()
+}
+
+/** 设备投用 ↔ 校准联动：采样资格统一核对口径 */
+export async function loadLinkageQualification(params: Record<string, string>): Promise<any> {
+  const query = new URLSearchParams(Object.entries(params).filter(([, v]) => v)).toString()
+  return fetchJson(`/api/linkage/qualification${query ? `?${query}` : ''}`)
+}
+
+/** 设备投用联动记录台账 */
+export async function loadCommissionLinks(equipmentId?: string): Promise<{ items: any[]; total: number }> {
+  const query = equipmentId ? `?equipment_id=${encodeURIComponent(equipmentId)}` : ''
+  return fetchJson(`/api/linkage/commission-links${query}`)
+}
+
+/** 数据校准页接办核验工作清单 */
+export async function loadVerificationWorklist(): Promise<{ items: any[]; total: number }> {
+  return fetchJson('/api/linkage/verification-worklist')
 }
 
 /** 栖息地总览 */

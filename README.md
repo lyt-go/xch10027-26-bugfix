@@ -75,3 +75,23 @@ npm run dev
 - 各模块的校验和状态流转位于对应的服务文件中。
 - 列表接口统一返回 `{ items, total, page, size }`，动作接口统一返回 `{ ok, message }`。
 - 状态流转只允许在 `app/services` 里改，路由层不做业务判断。
+
+## 设备投用 × 数据校准联动（dev_eq17 / CLK8 / CLK9）
+
+校准联动的核心规则集中在 `backend/app/services/linkage.py`，设备与校准服务只做状态流转和分派：
+
+- **作用域隔离**：资格只认「设备编号 == 仪器编号」且同一校准项目；同站备用设备（dev_eq18 / CLK10）的独立已确认校准不能替代 dev_eq17 的依据。
+- **写回修复**：旧的 `EquipmentDeployService._on_status_change` 在 `store.edit("equipment_deploy")` 事务里通过 `store.rows("data_calibration")` 拿到的是另一连接反序列化的副本，修改从不落库——表现为设备「标记运行」工作台显示已办、校准列表却卡在待校准。现在 `store.mutate_rows()` 在同一事务内跨模块写回；「标记运行」只追加 `run_events`，**不再改写校准状态**，重复标记也不会抹去检验留痕。
+- **签发闸门**：未签发的不合格复测草单（CLK9，已接单）不中止本班仍有效的 CLK8；CLK9 经「标记不合格/签发复测」正式签发后，同仪器同项目禁止再开新采样（设备动作 `新开采样` 与 `POST /api/linkage/sampling-attempt` 都会拦截并写 `sampling_attempt` 留痕）；原投用受理记录（`equipment_commission`，受理号 `SL-DEV_EQ17-CLK8-20261203-01`，回执未到、依据 CLK8、来源齐全）始终可查。
+- **接办核验**：数据校准页通过 `GET /api/linkage/verification-worklist` 拿到按投用联动记录组织的复测清单，对 CLK9 执行动作 `接办核验`（带 `values.接办人`/`operator`）后，复检接办人（秦精度）同步写回校准记录与联动台账。
+- **统一口径**：设备列表与 `GET /api/equipment_deploy/{id}` 的 `qualification` 投影、`GET /api/linkage/qualification?equipment_id=&item=&acceptance_no=` 全部调用同一个 `CalibrationLinkage.evaluate`，工作台与详情不再对不上。
+- 前端在「设备部署」「数据校准」页内嵌 `src/components/LinkagePanel.vue`（资格核验、投用登记、原受理号续采/新一轮、接办清单、联动台账、备用设备状态），每行新增「详情」按钮打开完整投影弹窗。
+
+演练脚本（仅用标准库，默认打 `http://127.0.0.1:8000`）：
+
+```bash
+python3 -I backend/scripts/eq17_linkage/drive_scenario.py   # 全新库上按任务书完整跑一遍 48 项断言
+python3 -I backend/scripts/eq17_linkage/verify_final.py    # 对当前库做只读终态核对（25 项）
+```
+
+当前库已按任务场景办理到终态：dev_eq17 凭 CLK8 发出投用（原受理号回执未到）→ CLK9 接单草单阶段凭原受理号续采放行 → CLK9 正式签发不合格后新一轮采样被拦截 → 秦精度接下 CLK9 复检；同站备用 dev_eq18/CLK10 独立确认且自身有效、不可替代。

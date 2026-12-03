@@ -29,3 +29,7 @@ class EntryPayload(BaseModel):
 class ActionPayload(BaseModel):
     action: str
     remark: str | None = None
+    # 联动动作（投用登记/接办核验/采样尝试）携带的结构化字段，
+    # 例如 {"校准编号": "CLK8", "受理号": "SL-...", "接办人": "秦精度"}。
+    operator: str | None = None
+    values: dict[str, Any] = Field(default_factory=dict)
